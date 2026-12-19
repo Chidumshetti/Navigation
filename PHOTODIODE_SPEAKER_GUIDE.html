@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Photodiode and Speaker Wiring</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600;800&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a bench technician's notes: direct, exact, no fluff.
+   IDEA: a blueprint schematic sheet pinned above the workbench.
+   PICTURE: hand-drawn schematics: right vs wrong photodiode, two speaker circuits.
+   COLOUR and TYPE: deep sea ground, sky lines, white text, signal pink for the fault; Hanken Grotesk.
+   LAYOUT: verdict strip, schematic strip, diagnosis table, speaker strip, code notes. */
+:root{color-scheme:dark;--bg:#0a2540;--bg2:#0f2f52;--ink:#fff;--mute:#b9cde3;--sky:#8fd3ff;--pink:#ff5c8a;--ok:#7ee2b8;--line:rgba(143,211,255,.28)}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.alt{background:var(--bg2)}
+h1{font-weight:300;font-size:clamp(32px,5vw,52px);line-height:1.05;margin:0 0 14px;text-wrap:balance}
+h2{font-weight:600;font-size:clamp(24px,3vw,32px);line-height:1.15;margin:0 0 12px;text-wrap:balance}
+h3{font-size:18px;margin:22px 0 6px;color:var(--sky)}
+p,li{max-width:70ch;color:var(--mute)}
+strong{color:var(--ink)}
+.lead{font-size:18px;color:var(--ink)}
+.nav{display:flex;gap:6px;flex-wrap:wrap;margin-top:22px}
+.nav a{color:var(--sky);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:10px 14px;font-size:14px;min-height:44px;display:inline-flex;align-items:center}
+.nav a:focus-visible,button:focus-visible{outline:2px solid var(--pink);outline-offset:2px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;margin-top:20px}
+figure{margin:0;border:1px solid var(--line);border-radius:10px;padding:16px;background:rgba(0,0,0,.14)}
+figure svg{width:100%;height:auto;display:block;color:var(--sky)}
+figcaption{font-size:14px;color:var(--mute);margin-top:10px}
+.tag{display:inline-block;font-size:13px;font-weight:800;padding:2px 10px;border-radius:999px;margin-bottom:8px}
+.good{background:var(--ok);color:#06301f}.bad{background:var(--pink);color:#3a0716}
+table{width:100%;border-collapse:collapse;margin-top:16px;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--sky);font-weight:600}
+td:first-child{color:var(--ink)}
+code,pre{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13.5px}
+code{color:var(--sky);overflow-wrap:anywhere}
+pre{background:#061a2e;border:1px solid var(--line);border-radius:8px;padding:14px;color:#dbe9f7;overflow-x:auto;margin:0}
+.code{position:relative;margin-top:12px}
+.code button{position:absolute;top:8px;right:8px;background:var(--bg2);color:var(--sky);border:1px solid var(--line);border-radius:6px;font:600 13px "Hanken Grotesk",sans-serif;padding:8px 12px;min-height:36px;cursor:pointer}
+.verdict{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:18px;margin-top:24px}
+.verdict div{border-top:3px solid var(--sky);padding-top:10px}
+.verdict div.hot{border-color:var(--pink)}
+.verdict b{display:block;font-size:22px;font-weight:800;color:var(--ink);line-height:1.2}
+.verdict span{font-size:14px;color:var(--mute)}
+.warn{border-left:3px solid var(--pink);padding:6px 0 6px 14px;margin:16px 0}
+.nowrap{white-space:nowrap}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--sky)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:no-preference){.ray{animation:pulse 1.6s ease-in-out infinite}@keyframes pulse{50%{opacity:.35}}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
+
+<header class="band"><div class="wrap">
+<h1>Your photodiode code is fine. The fault is most likely in the wiring.</h1>
+<p class="lead">ESP32-C3 on COM3 · photodiode on GPIO 3 · 10 kHz clock on GPIO 4 · speaker on GPIO 5</p>
+<div class="verdict">
+ <div class="hot"><b>Diode polarity</b><span>Most likely cause. Wired backwards it reads ~2.7 V all the time, whatever the light.</span></div>
+ <div class="hot"><b>Wire to GPIO 3</b><span>You described 3.3V → diode → resistor → GND. The point <em>between</em> diode and resistor must also go to GPIO 3.</span></div>
+ <div><b>56 kΩ resistor</b><span>Green 5, blue 6, orange ×1000, gold ±5%. A good value: keep it.</span></div>
+ <div><b>Code: 2 fixes</b><span>It now prints real millivolts and a wiring hint every second, and ignores room-light flicker.</span></div>
+</div>
+<nav class="nav"><a href="#photodiode">Photodiode wiring</a><a href="#diagnose">Read the log</a><a href="#speaker">Speaker wiring</a><a href="#code">Code changes</a><a href="#flash">Flash and test</a></nav>
+</div></header>
+
+<section class="band alt" id="photodiode"><div class="wrap">
+<h2>Photodiode: it must be reverse-biased</h2>
+<p>A photodiode is not a resistor. It only works as a light sensor when it is wired <strong>backwards compared with an LED</strong>: the cathode goes to +3.3 V. Light then lets a tiny current leak through it into the 56 kΩ resistor, and GPIO 3 measures the voltage across that resistor. More light gives a higher voltage.</p>
+<div class="grid">
+<figure>
+<span class="tag good">Correct</span>
+<svg viewBox="0 0 320 330" role="img" aria-label="Correct: 3.3 V to the photodiode cathode, the anode to GPIO 3 and through 56 kilo-ohms to ground">
+ <g fill="none" stroke="currentColor" stroke-width="2">
+  <line x1="110" y1="40" x2="110" y2="90"/>
+  <line x1="88" y1="90" x2="132" y2="90" stroke-width="3"/>
+  <polygon points="110,90 88,128 132,128"/>
+  <line x1="110" y1="128" x2="110" y2="170"/>
+  <line x1="110" y1="170" x2="230" y2="170"/>
+  <polyline points="110,170 110,190 98,197 122,211 98,225 122,239 98,253 110,260 110,285"/>
+  <line x1="90" y1="285" x2="130" y2="285"/><line x1="98" y1="292" x2="122" y2="292"/><line x1="105" y1="299" x2="115" y2="299"/>
+  <g class="ray" stroke="#ffd36b"><line x1="30" y1="80" x2="74" y2="102"/><line x1="30" y1="104" x2="74" y2="124"/></g>
+ </g>
+ <polygon points="74,102 64,94 62,103" fill="#ffd36b"/><polygon points="74,124 64,116 62,125" fill="#ffd36b"/>
+ <circle cx="110" cy="170" r="4.5" fill="currentColor"/>
+ <g fill="#fff" font-family="Hanken Grotesk,sans-serif" font-size="13">
+  <text x="110" y="30" text-anchor="middle" font-weight="800">+3.3V</text>
+  <text x="142" y="94">cathode (short leg)</text>
+  <text x="142" y="132">anode (long leg)</text>
+  <text x="236" y="174" font-weight="800">GPIO 3</text>
+  <text x="134" y="230">56 kΩ</text>
+  <text x="140" y="304">GND</text>
+  <text x="22" y="70" fill="#ffd36b">light</text>
+ </g>
+</svg>
+<figcaption>Dark: GPIO 3 ≈ 0 V. Room light: a few hundred mV. Torch or sunlight: 1–3 V.</figcaption>
+</figure>
+<figure>
+<span class="tag bad">Wrong (backwards)</span>
+<svg viewBox="0 0 320 330" role="img" aria-label="Wrong: anode to 3.3 V makes the photodiode conduct like a normal diode, so GPIO 3 sits at about 2.7 volts">
+ <g fill="none" stroke="currentColor" stroke-width="2">
+  <line x1="110" y1="40" x2="110" y2="90"/>
+  <polygon points="88,90 132,90 110,128" stroke="#ff5c8a"/>
+  <line x1="88" y1="128" x2="132" y2="128" stroke-width="3" stroke="#ff5c8a"/>
+  <line x1="110" y1="128" x2="110" y2="170"/>
+  <line x1="110" y1="170" x2="230" y2="170"/>
+  <polyline points="110,170 110,190 98,197 122,211 98,225 122,239 98,253 110,260 110,285"/>
+  <line x1="90" y1="285" x2="130" y2="285"/><line x1="98" y1="292" x2="122" y2="292"/><line x1="105" y1="299" x2="115" y2="299"/>
+ </g>
+ <circle cx="110" cy="170" r="4.5" fill="currentColor"/>
+ <g fill="#fff" font-family="Hanken Grotesk,sans-serif" font-size="13">
+  <text x="110" y="30" text-anchor="middle" font-weight="800">+3.3V</text>
+  <text x="142" y="94">anode (long leg)</text>
+  <text x="142" y="132">cathode</text>
+  <text x="236" y="174" font-weight="800">GPIO 3</text>
+  <text x="236" y="192" fill="#ff5c8a">≈ 2.7 V fixed</text>
+  <text x="134" y="230">56 kΩ</text>
+  <text x="140" y="304">GND</text>
+ </g>
+</svg>
+<figcaption>The diode simply conducts (3.3 V − 0.6 V drop), so the reading never changes with light.</figcaption>
+</figure>
+</div>
+<h3>Which leg is which?</h3>
+<ul>
+ <li>Usually the <strong>long leg is the anode</strong>, as on an LED. The cathode is the short leg, or the side with a flat edge or mark.</li>
+ <li>Not sure? Put a multimeter on <strong>diode mode</strong>. When it shows about 0.4–0.7 V, the <strong>red probe is on the anode</strong>. That leg goes to GPIO 3 and the resistor.</li>
+ <li><strong>Black (dark) photodiode?</strong> That is an IR type with a daylight filter. It barely reacts to LED room lights. Test it with sunlight, a filament bulb, or a TV remote pointed at it.</li>
+</ul>
+<h3>Quick multimeter check (no code needed)</h3>
+<p>Measure between GPIO 3 and GND. Cover the sensor with your finger, then shine a phone torch on it. The voltage should swing from near 0 V to over 1 V. If it stays at about 2.7 V, flip the diode. If it stays at 0 V even under the torch, check the wire to GPIO 3 and the solder joints.</p>
+<h3>Should you change the resistor?</h3>
+<table><thead><tr><th>Resistor</th><th>Sensitivity</th><th>Use when</th></tr></thead><tbody>
+<tr><td>10 kΩ (brown black orange)</td><td>Low</td><td>Bright sunlight saturates the 56 kΩ (reading stuck near 3 V outdoors)</td></tr>
+<tr><td><strong>56 kΩ (yours)</strong></td><td>Medium</td><td>Indoor beacon LED at 1–10 kHz. Good balance of speed and signal. Keep it.</td></tr>
+<tr><td>220–470 kΩ</td><td>High</td><td>Dim room and you only want a light level. Too slow to follow a 10 kHz beacon.</td></tr>
+</tbody></table>
+</div></section>
+
+<section class="band" id="diagnose"><div class="wrap">
+<h2>Reading the new log: what each message means</h2>
+<p>The updated firmware prints one line per second, even when no light beacon is found:</p>
+<div class="code"><button type="button" data-copy="log1">Copy</button><pre id="log1">I (5123) LIGHT_ROOM_SYS: Light level: raw  412/4095 |  318 mV | ~5.7 uA photocurrent | AC p-p 6</pre></div>
+<table class="stack"><thead><tr><th>What you see</th><th>Cause</th><th>Fix</th></tr></thead><tbody>
+<tr><td>~2700 mV, barely changes when you cover it, plus a "BACKWARDS" warning</td><td>Photodiode forward-biased</td><td>Swap its two legs</td></tr>
+<tr><td>~0 mV even under a torch, plus a "~0 V" warning</td><td>No wire from the junction to GPIO 3, a broken joint, or an IR-only diode</td><td>Add or check the GPIO 3 wire; test with sunlight</td></tr>
+<tr><td>Jumps randomly between 0 and 3000</td><td>GPIO 3 floating (the resistor is not reaching GND)</td><td>Check that the resistor's other end is on a GND pin</td></tr>
+<tr><td>Rises with light, falls when covered</td><td>Wiring is correct</td><td>Nothing; the sensor works</td></tr>
+<tr><td>"Light: 1003.2 Hz … Room 1"</td><td>A blinking beacon LED was detected</td><td>Nothing; the speaker should announce the room</td></tr>
+</tbody></table>
+<p class="warn"><strong>What this firmware does:</strong> it is a <em>room beacon receiver</em>. It looks for light that blinks at 1, 2.4, 4.8 or 10 kHz and then announces "Room 1–4". Steady room light never triggers a room. That is expected, not a fault. To test, connect an LED + 220 Ω resistor from GPIO 4 (the 10 kHz clock) to GND and point it at the photodiode: you should get "Room 4".</p>
+</div></section>
+
+<section class="band alt" id="speaker"><div class="wrap">
+<h2>Speaker: two ways to connect it without an amplifier</h2>
+<p>The audio comes out of GPIO 5 as a 62.5 kHz PWM signal. The speaker itself filters out the carrier, so you hear only the voice. Never connect an 8 Ω speaker straight to the pin: it would try to draw about 400 mA, and an ESP32 pin is safe up to about 20 mA.</p>
+<div class="grid">
+<figure>
+<span class="tag good">A · Only resistors and a capacitor</span>
+<svg viewBox="0 0 360 230" role="img" aria-label="GPIO 5 through 150 ohms and a 100 microfarad capacitor to the speaker, then to ground">
+ <g fill="none" stroke="currentColor" stroke-width="2">
+  <line x1="20" y1="70" x2="70" y2="70"/>
+  <polyline points="70,70 78,58 92,82 106,58 120,82 134,58 142,70 170,70"/>
+  <line x1="170" y1="70" x2="182" y2="70"/><line x1="182" y1="52" x2="182" y2="88" stroke-width="3"/>
+  <path d="M196 52 Q188 70 196 88" stroke-width="3"/>
+  <line x1="192" y1="70" x2="260" y2="70"/>
+  <rect x="260" y="88" width="16" height="34"/><polygon points="276,88 300,70 300,140 276,122"/>
+  <line x1="260" y1="70" x2="268" y2="70"/><line x1="268" y1="70" x2="268" y2="88"/>
+  <line x1="268" y1="122" x2="268" y2="175"/>
+  <line x1="248" y1="175" x2="288" y2="175"/><line x1="256" y1="182" x2="280" y2="182"/><line x1="263" y1="189" x2="273" y2="189"/>
+ </g>
+ <g fill="#fff" font-family="Hanken Grotesk,sans-serif" font-size="13">
+  <text x="20" y="58" font-weight="800">GPIO 5</text>
+  <text x="106" y="104" text-anchor="middle">150 Ω</text>
+  <text x="188" y="108" text-anchor="middle">100 µF</text>
+  <text x="172" y="46">+</text><text x="200" y="46">−</text>
+  <text x="308" y="110">8 Ω</text>
+  <text x="296" y="190">GND</text>
+ </g>
+</svg>
+<figcaption>Quiet (like a phone earpiece) but safe: peak ≈ 3.3 V ÷ 158 Ω ≈ 21 mA. The capacitor blocks DC so the speaker doesn't heat up. Any 47–220 µF will do; its + leg goes toward GPIO 5.</figcaption>
+</figure>
+<figure>
+<span class="tag good">B · Louder, with one transistor and your diode</span>
+<svg viewBox="0 0 360 290" role="img" aria-label="GPIO 5 through 1 kilo-ohm to an NPN base; the speaker and a series resistor from 5 V to the collector, with a flyback diode across the speaker">
+ <g fill="none" stroke="currentColor" stroke-width="2">
+  <line x1="200" y1="30" x2="200" y2="52"/>
+  <polyline points="200,52 200,58 190,63 210,73 190,83 210,93 200,98 200,104"/>
+  <line x1="200" y1="104" x2="200" y2="120"/>
+  <line x1="200" y1="120" x2="290" y2="120"/><line x1="200" y1="190" x2="290" y2="190"/>
+  <rect x="192" y="138" width="16" height="34"/><polygon points="208,138 228,124 228,186 208,172"/>
+  <line x1="200" y1="120" x2="200" y2="138"/><line x1="200" y1="172" x2="200" y2="200"/>
+  <line x1="290" y1="120" x2="290" y2="140"/><line x1="276" y1="140" x2="304" y2="140" stroke-width="3" stroke="#ff5c8a"/>
+  <polygon points="276,166 304,166 290,140" stroke="#ff5c8a"/><line x1="290" y1="166" x2="290" y2="190"/>
+  <line x1="20" y1="230" x2="60" y2="230"/>
+  <polyline points="60,230 66,220 78,240 90,220 102,240 114,220 120,230 160,230"/>
+  <circle cx="186" cy="230" r="28"/>
+  <line x1="168" y1="214" x2="168" y2="246" stroke-width="3"/><line x1="160" y1="230" x2="168" y2="230"/>
+  <line x1="168" y1="222" x2="200" y2="200"/><line x1="168" y1="238" x2="200" y2="260"/>
+  <polygon points="200,260 189,258 195,250" fill="currentColor"/>
+  <line x1="200" y1="260" x2="200" y2="270"/>
+  <line x1="182" y1="270" x2="218" y2="270"/><line x1="189" y1="277" x2="211" y2="277"/><line x1="196" y1="284" x2="204" y2="284"/>
+ </g>
+ <g fill="#fff" font-family="Hanken Grotesk,sans-serif" font-size="13">
+  <text x="200" y="22" text-anchor="middle" font-weight="800">5V pin (USB)</text>
+  <text x="218" y="84">33 Ω</text>
+  <text x="128" y="160" text-anchor="end">8 Ω speaker</text>
+  <text x="312" y="158" fill="#ff5c8a">diode</text>
+  <text x="312" y="174" fill="#ff5c8a">stripe up</text>
+  <text x="20" y="218" font-weight="800">GPIO 5</text>
+  <text x="90" y="256" text-anchor="middle">1 kΩ</text>
+  <text x="222" y="236">NPN</text>
+  <text x="222" y="252">C up, E down</text>
+ </g>
+</svg>
+<figcaption>About 10× louder. The diode (1N4148 or 1N4007) goes across the speaker, stripe toward 5 V. It absorbs the voltage spike each time the transistor switches off. Use a BC547 with 47 Ω, or a 2N2222 / S8050 with 33 Ω.</figcaption>
+</figure>
+</div>
+<h3>Which should you build?</h3>
+<ul>
+ <li>You have no transistor: build <strong>A</strong>. You can also drop the resistor to 100 Ω (≈ 30 mA peak, the upper limit) for a little more volume.</li>
+ <li>A <strong>piezo buzzer</strong> disc can connect directly from GPIO 5 to GND with no parts. It is louder than A, but the voice sounds harsh.</li>
+ <li>On its own, the diode does nothing useful in circuit A. Its job is protecting the transistor in circuit B.</li>
+ <li>Optional: put 0.1 µF from the GPIO 5 side of the resistor to GND to soften hiss from the PWM.</li>
+</ul>
+</div></section>
+
+<section class="band" id="code"><div class="wrap">
+<h2>What was changed in <code>src/main.cpp</code></h2>
+<p>The original ADC setup was correct: GPIO 3 is ADC1 channel 3, 12 dB attenuation (0–3.1 V range), and 12-bit continuous sampling at 50 kHz. Nothing there explains a wrong reading. The changes make faults visible and remove one false trigger:</p>
+<table class="stack"><thead><tr><th>Change</th><th>Why</th></tr></thead><tbody>
+<tr><td>Calibrated mV and photocurrent printed every second</td><td>Before, it printed raw counts only when <em>no</em> beacon was seen. Now you always see the actual voltage on GPIO 3.</td></tr>
+<tr><td>Wiring warnings (stuck at ~2.7 V, or stuck at 0 V)</td><td>Points directly to a reversed diode or a missing GPIO 3 wire.</td></tr>
+<tr><td>High-pass filter cutoff raised from ~124 Hz to ~250 Hz</td><td>LED and tube lights flicker at 100 Hz on 50 Hz mains. The old filter let that through, so room light could look like a signal.</td></tr>
+<tr><td>Frequencies below 500 Hz ignored</td><td>Stops "Outside all room bands" spam caused by room-light flicker.</td></tr>
+<tr><td>Pin comments updated with the exact leg wiring and speaker circuit</td><td>The old comment suggested 10–47 kΩ and an amplifier you don't have.</td></tr>
+</tbody></table>
+<p>The previous version is kept as <code>src/main.cpp.before_photodiode_fix.bak</code>. The new build compiles cleanly (ESP-IDF 6.1, flash 20.8%, RAM 11.6%).</p>
+</div></section>
+
+<section class="band alt" id="flash"><div class="wrap">
+<h2>Flash and test</h2>
+<ol>
+ <li>Close the running serial monitor window (it keeps COM3 busy).</li>
+ <li>Double-click <code>flash.bat</code>. It builds, uploads to COM3 and opens the monitor.</li>
+ <li>Watch the <code>Light level</code> line while covering and uncovering the sensor.</li>
+ <li>Fix the wiring according to the table above until the mV rises with light.</li>
+ <li>Point an LED on GPIO 4 (through 220 Ω) at the photodiode. You should see <span class="nowrap">"Room 4"</span> and hear the speaker.</li>
+</ol>
+<div class="code"><button type="button" data-copy="cmd1">Copy</button><pre id="cmd1">cd E:\Projects\ESP32\i2c_scanner
+%USERPROFILE%\.platformio\penv\Scripts\pio.exe run -t upload -t monitor</pre></div>
+</div></section>
+
+<script>{
+for(const b of document.querySelectorAll('[data-copy]')){
+ b.addEventListener('click',async()=>{
+  const t=document.getElementById(b.dataset.copy).textContent;
+  try{await navigator.clipboard.writeText(t);b.textContent='Copied'}catch(e){b.textContent='Select and copy'}
+  setTimeout(()=>{b.textContent='Copy'},1600);
+ });
+}
+}</script>
+</body>
+</html>

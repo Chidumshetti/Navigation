@@ -1,0 +1,178 @@
+#include <stdio.h>
+#include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "driver/i2c_master.h"
+#include "esp_log.h"
+#include "esp_random.h"
+
+#define SDA_PIN 8
+#define SCL_PIN 9
+#define OLED_ADDR 0x3C
+#define W 128
+#define H 64
+#define PAGES (H / 8)
+#define SH1106_COL_OFFSET 2   // SH1106 is 132 columns wide; visible area starts at 2
+
+static const char *TAG = "bot_face";
+static i2c_master_dev_handle_t oled;
+static uint8_t fb[PAGES][W];  // page-addressed framebuffer: bit0 = top pixel of page
+
+/* ---------- OLED driver ---------- */
+
+static void cmds(const uint8_t *c, size_t n)
+{
+    uint8_t buf[32] = {0x00};            // 0x00 = command stream
+    if (n > sizeof(buf) - 1) {
+        ESP_LOGE(TAG, "cmds too long");
+        return;
+    }
+    memcpy(buf + 1, c, n);
+    esp_err_t err = i2c_master_transmit(oled, buf, n + 1, 100);
+    if (err != ESP_OK) ESP_LOGE(TAG, "cmd tx failed: %s", esp_err_to_name(err));
+}
+
+static void oled_init(void)
+{
+    i2c_master_bus_config_t bus_cfg = {
+        .i2c_port = 0,
+        .sda_io_num = SDA_PIN,
+        .scl_io_num = SCL_PIN,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .flags.enable_internal_pullup = true,
+    };
+    i2c_master_bus_handle_t bus;
+    ESP_ERROR_CHECK(i2c_new_master_bus(&bus_cfg, &bus));
+
+    i2c_device_config_t dev_cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = OLED_ADDR,
+        .scl_speed_hz = 400000,
+    };
+    ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &dev_cfg, &oled));
+
+    static const uint8_t init[] = {
+        0xAE,             // display off
+        0xD5, 0x80,       // clock divide
+        0xA8, 0x3F,       // multiplex 1/64
+        0xD3, 0x00,       // display offset
+        0x40,             // start line 0
+        0xAD, 0x8B,       // SH1106 DC-DC on
+        0xA1, 0xC8,       // segment / COM remap (flip if image is mirrored)
+        0xDA, 0x12,       // COM pins
+        0x81, 0xCF,       // contrast
+        0xD9, 0xF1,       // precharge
+        0xDB, 0x40,       // VCOM level
+        0xA4, 0xA6,       // resume RAM, normal (non-inverted)
+        0xAF,             // display on
+    };
+    cmds(init, sizeof(init));
+    vTaskDelay(pdMS_TO_TICKS(100));
+}
+
+static void flush(void)
+{
+    uint8_t buf[W + 1];
+    buf[0] = 0x40;                        // 0x40 = data stream
+    for (int page = 0; page < PAGES; page++) {
+        uint8_t pos[] = {
+            0xB0 + page,
+            SH1106_COL_OFFSET & 0x0F,
+            0x10 | (SH1106_COL_OFFSET >> 4),
+        };
+        cmds(pos, sizeof(pos));
+        memcpy(buf + 1, fb[page], W);
+        esp_err_t err = i2c_master_transmit(oled, buf, sizeof(buf), 100);
+        if (err != ESP_OK) ESP_LOGE(TAG, "flush failed: %s", esp_err_to_name(err));
+    }
+}
+
+/* ---------- tiny graphics ---------- */
+
+static inline void set_px(int x, int y)
+{
+    if ((unsigned)x >= W || (unsigned)y >= H) return;
+    fb[y >> 3][x] |= (1 << (y & 7));
+}
+
+static void fill_round_rect(int x, int y, int w, int h, int r)
+{
+    if (r > h / 2) r = h / 2;
+    if (r > w / 2) r = w / 2;
+    for (int j = 0; j < h; j++) {
+        for (int i = 0; i < w; i++) {
+            int dx = (i < r) ? r - i : (i >= w - r) ? i - (w - r) + 1 : 0;
+            int dy = (j < r) ? r - j : (j >= h - r) ? j - (h - r) + 1 : 0;
+            if (dx && dy && dx * dx + dy * dy > r * r) continue;
+            set_px(x + i, y + j);
+        }
+    }
+}
+
+/* ---------- animation ---------- */
+
+#define EYE_W 34
+#define EYE_H 40
+#define EYE_R 10
+#define EYE_CY 28
+#define LEFT_CX 34
+#define RIGHT_CX 94
+
+static void draw_eyes(int look_x, int look_y, int open_h)
+{
+    memset(fb, 0, sizeof(fb));
+    int top = EYE_CY - open_h / 2 + look_y;
+    fill_round_rect(LEFT_CX  - EYE_W / 2 + look_x, top, EYE_W, open_h, EYE_R);
+    fill_round_rect(RIGHT_CX - EYE_W / 2 + look_x, top, EYE_W, open_h, EYE_R);
+}
+
+static int approach(int cur, int target)   // move 2px per frame toward target
+{
+    if (cur < target) return (target - cur > 2) ? cur + 2 : target;
+    if (cur > target) return (cur - target > 2) ? cur - 2 : target;
+    return cur;
+}
+
+void app_main(void)
+{
+    esp_log_level_set("*", ESP_LOG_ERROR);   // keep errors visible
+    oled_init();
+    printf("Bot face on SH1106 @0x%02X (SDA=%d SCL=%d)\n", OLED_ADDR, SDA_PIN, SCL_PIN);
+
+    static const int blink_h[] = {40, 26, 10, 3, 10, 26, 40};
+    const int blink_len = sizeof(blink_h) / sizeof(blink_h[0]);
+
+    int look_x = 0, look_y = 0, target_x = 0, target_y = 0;
+    int blink_idx = -1;                       // -1 = not blinking
+    int frames_to_blink = 60, frames_to_look = 40;
+
+    for (;;) {
+        TickType_t t0 = xTaskGetTickCount();
+
+        if (--frames_to_look <= 0) {          // pick a new gaze target
+            target_x = (int)(esp_random() % 21) - 10;   // -10..10
+            target_y = (int)(esp_random() % 9) - 4;     // -4..4
+            if (esp_random() % 3 == 0) target_x = target_y = 0;  // often look forward
+            frames_to_look = 30 + esp_random() % 60;
+        }
+        if (blink_idx < 0 && --frames_to_blink <= 0) {
+            blink_idx = 0;
+            frames_to_blink = 60 + esp_random() % 120;  // ~2-6 s at 30 fps
+        }
+
+        look_x = approach(look_x, target_x);
+        look_y = approach(look_y, target_y);
+
+        int h = EYE_H;
+        if (blink_idx >= 0) {
+            h = blink_h[blink_idx++];
+            if (blink_idx >= blink_len) blink_idx = -1;
+        }
+
+        draw_eyes(look_x, look_y, h);
+        flush();
+
+        vTaskDelayUntil(&t0, pdMS_TO_TICKS(33));        // steady ~30 fps
+    }
+}

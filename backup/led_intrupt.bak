@@ -1,0 +1,85 @@
+#include <stdio.h>
+#include <inttypes.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/queue.h"
+#include "driver/gpio.h"
+#include "esp_log.h"
+
+#define LED_GPIO        GPIO_NUM_8
+#define SWITCH_GPIO     GPIO_NUM_9
+#define LED_ACTIVE_LOW  1          // set to 0 if HIGH turns your LED on
+#define DEBOUNCE_MS     50
+
+static const char *TAG = "BlinkProject";
+static QueueHandle_t gpio_evt_queue = NULL;
+
+static inline void led_set(bool on)
+{
+    gpio_set_level(LED_GPIO, LED_ACTIVE_LOW ? !on : on);
+}
+
+// ISR: keep it minimal, no logging, no delays
+static void IRAM_ATTR gpio_isr_handler(void *arg)
+{
+    uint32_t gpio_num = (uint32_t)(uintptr_t)arg;
+    BaseType_t woken = pdFALSE;
+    xQueueSendFromISR(gpio_evt_queue, &gpio_num, &woken);
+    if (woken) portYIELD_FROM_ISR();
+}
+
+static void button_task(void *arg)
+{
+    uint32_t io_num;
+    bool led_on = false;
+
+    while (1) {
+        if (xQueueReceive(gpio_evt_queue, &io_num, portMAX_DELAY)) {
+            // Debounce: let the contact settle, then confirm it is still pressed
+            vTaskDelay(pdMS_TO_TICKS(DEBOUNCE_MS));
+            xQueueReset(gpio_evt_queue);               // drop bounce events
+            if (gpio_get_level(SWITCH_GPIO) != 0) continue;  // released / noise
+
+            led_on = !led_on;
+            led_set(led_on);
+            ESP_LOGI(TAG, "GPIO[%" PRIu32 "] pressed -> LED %s",
+                     io_num, led_on ? "ON" : "OFF");
+        }
+    }
+}
+
+void app_main(void)
+{
+    ESP_LOGI(TAG, "Initializing...");
+
+    gpio_config_t led_cfg = {
+        .pin_bit_mask = 1ULL << LED_GPIO,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&led_cfg));
+    led_set(false);                                    // start with LED off
+
+    gpio_config_t sw_cfg = {
+        .pin_bit_mask = 1ULL << SWITCH_GPIO,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,              // button wired to GND
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_NEGEDGE,                // fires when pressed
+    };
+    ESP_ERROR_CHECK(gpio_config(&sw_cfg));
+
+    gpio_evt_queue = xQueueCreate(10, sizeof(uint32_t));
+    configASSERT(gpio_evt_queue != NULL);
+
+    xTaskCreate(button_task, "button_task", 2048, NULL, 10, NULL);
+
+    ESP_ERROR_CHECK(gpio_install_isr_service(0));
+    ESP_ERROR_CHECK(gpio_isr_handler_add(SWITCH_GPIO, gpio_isr_handler,
+                                         (void *)(uintptr_t)SWITCH_GPIO));
+
+    ESP_LOGI(TAG, "Ready. Press the button!");
+    vTaskDelay(portMAX_DELAY);
+}
