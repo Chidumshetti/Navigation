@@ -6,3 +6,4 @@
 
 void init_speaker_output();
 void speaker_announce_room(const RoomConfig &room);
+void speaker_announce_direction(NavigationDirection direction, const char *text);

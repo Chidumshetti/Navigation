@@ -9,6 +9,9 @@
 static constexpr gpio_num_t PHOTO_GPIO = GPIO_NUM_3;
 static constexpr gpio_num_t CLOCK_OUT_GPIO = GPIO_NUM_4;
 static constexpr gpio_num_t SPEAKER_GPIO = GPIO_NUM_5;
+static constexpr gpio_num_t NAV_BUTTON_GPIO = GPIO_NUM_6;
+static constexpr int64_t NAV_BUTTON_SHORT_PRESS_US = 50000;
+static constexpr int64_t NAV_BUTTON_LONG_PRESS_US = 800000;
 
 static constexpr uint32_t CLOCK_OUT_FREQ_HZ = 10000;
 static constexpr ledc_timer_bit_t CLOCK_LEDC_RES = LEDC_TIMER_10_BIT;

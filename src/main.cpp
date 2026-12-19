@@ -13,12 +13,104 @@
 
 static const char *TAG = "LIGHT_ROOM_SYS";
 
+enum class NavigationState {
+    Browse,
+    Locked,
+};
+
+static const RoomConfig *first_room_on_current_floor()
+{
+    for (const auto &room : ROOMS) {
+        if (room.floor_id == CURRENT_FLOOR_ID) {
+            return &room;
+        }
+    }
+    return nullptr;
+}
+
+static const RoomConfig *next_room_on_current_floor(const RoomConfig *current)
+{
+    bool found_current = false;
+    for (const auto &room : ROOMS) {
+        if (room.floor_id != CURRENT_FLOOR_ID) {
+            continue;
+        }
+        if (found_current) {
+            return &room;
+        }
+        if (&room == current) {
+            found_current = true;
+        }
+    }
+    return first_room_on_current_floor();
+}
+
+static const NavigationRoute *find_navigation_route(int from_room_id, int to_room_id)
+{
+    for (const auto &route : NAVIGATION_ROUTES) {
+        if (route.floor_id == CURRENT_FLOOR_ID &&
+            route.from_room_id == from_room_id &&
+            route.to_room_id == to_room_id) {
+            return &route;
+        }
+    }
+    return nullptr;
+}
+
+static const RoomConfig *find_room_by_id(int room_id)
+{
+    for (const auto &room : ROOMS) {
+        if (room.id == room_id) {
+            return &room;
+        }
+    }
+    return nullptr;
+}
+
+static void announce_navigation(const RoomConfig *current_room, const RoomConfig *target_room)
+{
+    if (current_room == nullptr || target_room == nullptr) {
+        return;
+    }
+
+    speaker_announce_room(*current_room);
+
+    const NavigationRoute *route =
+        find_navigation_route(current_room->id, target_room->id);
+    if (route != nullptr) {
+        for (size_t i = 0; i < route->instruction_count; ++i) {
+            speaker_announce_direction(route->instructions[i].direction,
+                                       route->instructions[i].text);
+        }
+        return;
+    }
+
+    ESP_LOGI(TAG, "No configured route from %s to %s",
+             current_room->name,
+             target_room->name);
+    speaker_announce_direction(NavigationDirection::Straight,
+                               "Proceed to destination");
+}
+
+static void init_navigation_button()
+{
+    gpio_config_t button_conf = {};
+    button_conf.pin_bit_mask =
+        1ULL << static_cast<uint32_t>(NAV_BUTTON_GPIO);
+    button_conf.mode = GPIO_MODE_INPUT;
+    button_conf.pull_up_en = GPIO_PULLUP_ENABLE;
+    button_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    button_conf.intr_type = GPIO_INTR_DISABLE;
+    ESP_ERROR_CHECK(gpio_config(&button_conf));
+}
+
 #if !defined(SPEAKER_TEST) && !defined(SENSE_SWEEP)
 extern "C" void app_main(void)
 {
     init_clock_output();
     init_speaker_output();
     init_photodiode_adc();
+    init_navigation_button();
     init_fft_tables();
 
     ESP_LOGI(TAG, "Photodiode ADC on GPIO %d | 10 kHz clock on GPIO %d | Speaker on GPIO %d",
@@ -32,8 +124,64 @@ extern "C" void app_main(void)
     int active_room_id = -1;
     int64_t last_announce_us = 0;
     int64_t last_light_log_us = 0;
+    NavigationState navigation_state = NavigationState::Browse;
+    const RoomConfig *browse_room = first_room_on_current_floor();
+    const RoomConfig *locked_room = nullptr;
+    const RoomConfig *current_room = nullptr;
+    bool browse_started = false;
+    bool button_pressed = false;
+    int64_t button_press_start_us = 0;
+
+    ESP_LOGI(TAG, "Floor navigation ready on floor %d", CURRENT_FLOOR_ID);
 
     while (true) {
+        const bool button_is_low = gpio_get_level(NAV_BUTTON_GPIO) == 0;
+        const int64_t button_now_us = esp_timer_get_time();
+
+        if (button_is_low && !button_pressed) {
+            button_pressed = true;
+            button_press_start_us = button_now_us;
+        } else if (!button_is_low && button_pressed) {
+            const int64_t press_duration_us =
+                button_now_us - button_press_start_us;
+            button_pressed = false;
+
+            if (press_duration_us >= NAV_BUTTON_LONG_PRESS_US) {
+                if (navigation_state == NavigationState::Browse) {
+                    if (browse_room == nullptr) {
+                        ESP_LOGW(TAG, "No rooms configured for floor %d",
+                                 CURRENT_FLOOR_ID);
+                    } else if (!browse_started) {
+                        browse_started = true;
+                        speaker_announce_room(*browse_room);
+                    } else {
+                        locked_room = browse_room;
+                        navigation_state = NavigationState::Locked;
+                        browse_started = false;
+                        ESP_LOGI(TAG, "Locked destination: %s", locked_room->name);
+                        speaker_announce_room(*locked_room);
+                    }
+                } else {
+                    navigation_state = NavigationState::Browse;
+                    browse_room = first_room_on_current_floor();
+                    locked_room = nullptr;
+                    current_room = nullptr;
+                    browse_started = false;
+                    ESP_LOGI(TAG, "Navigation unlocked");
+                }
+            } else if (press_duration_us >= NAV_BUTTON_SHORT_PRESS_US) {
+                if (navigation_state == NavigationState::Browse) {
+                    browse_room = next_room_on_current_floor(browse_room);
+                    if (browse_room != nullptr) {
+                        ESP_LOGI(TAG, "Browse: %s", browse_room->name);
+                        speaker_announce_room(*browse_room);
+                    }
+                } else if (navigation_state == NavigationState::Locked) {
+                    announce_navigation(current_room, locked_room);
+                }
+            }
+        }
+
         OpticalResult res;
         const bool beacon_found = measure_optical_frequency(res);
         const double freq_hz = res.peak_hz;
@@ -86,7 +234,13 @@ extern "C" void app_main(void)
 
             if (room_changed || repeat_due) {
                 active_room_id = room->id;
-                speaker_announce_room(*room);
+                current_room = room;
+                if (navigation_state == NavigationState::Locked &&
+                    locked_room != nullptr) {
+                    announce_navigation(current_room, locked_room);
+                } else {
+                    speaker_announce_room(*room);
+                }
                 last_announce_us = esp_timer_get_time();
                 vTaskDelay(pdMS_TO_TICKS(20));
             }
