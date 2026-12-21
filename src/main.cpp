@@ -73,6 +73,11 @@ static void announce_navigation(const RoomConfig *current_room, const RoomConfig
         return;
     }
 
+    if (target_room->id == current_room->id) {
+        speaker_announce_destination_reached();
+        return;
+    }
+
     speaker_announce_room(*current_room);
 
     const NavigationRoute *route =
@@ -104,7 +109,7 @@ static void init_navigation_button()
     ESP_ERROR_CHECK(gpio_config(&button_conf));
 }
 
-#if !defined(SPEAKER_TEST) && !defined(SENSE_SWEEP)
+#if !defined(SPEAKER_TEST) && !defined(SENSE_SWEEP) && !defined(BUTTON_TEST)
 extern "C" void app_main(void)
 {
     init_clock_output();
@@ -112,6 +117,8 @@ extern "C" void app_main(void)
     init_photodiode_adc();
     init_navigation_button();
     init_fft_tables();
+    photodiode_adc_stop();
+    bool adc_running = false;
 
     ESP_LOGI(TAG, "Photodiode ADC on GPIO %d | 10 kHz clock on GPIO %d | Speaker on GPIO %d",
              static_cast<int>(PHOTO_GPIO),
@@ -159,7 +166,16 @@ extern "C" void app_main(void)
                         navigation_state = NavigationState::Locked;
                         browse_started = false;
                         ESP_LOGI(TAG, "Locked destination: %s", locked_room->name);
-                        speaker_announce_room(*locked_room);
+                        if (!adc_running) {
+                            photodiode_adc_start();
+                            adc_running = true;
+                        }
+                        if (current_room != nullptr) {
+                            announce_navigation(current_room, locked_room);
+                        } else {
+                            ESP_LOGI(TAG, "Destination selected: %s",
+                                     locked_room->name);
+                        }
                     }
                 } else {
                     navigation_state = NavigationState::Browse;
@@ -168,6 +184,10 @@ extern "C" void app_main(void)
                     current_room = nullptr;
                     browse_started = false;
                     ESP_LOGI(TAG, "Navigation unlocked");
+                    if (adc_running) {
+                        photodiode_adc_stop();
+                        adc_running = false;
+                    }
                 }
             } else if (press_duration_us >= NAV_BUTTON_SHORT_PRESS_US) {
                 if (navigation_state == NavigationState::Browse) {
@@ -180,6 +200,11 @@ extern "C" void app_main(void)
                     announce_navigation(current_room, locked_room);
                 }
             }
+        }
+
+        if (navigation_state == NavigationState::Browse) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
         }
 
         OpticalResult res;
@@ -241,6 +266,7 @@ extern "C" void app_main(void)
                 } else {
                     speaker_announce_room(*room);
                 }
+                    speaker_announce_proximity(res.raw_avg);
                 last_announce_us = esp_timer_get_time();
                 vTaskDelay(pdMS_TO_TICKS(20));
             }

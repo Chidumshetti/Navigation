@@ -64,7 +64,77 @@ static constexpr NavigationInstruction ROUTE_2_TO_1[] = {
     {NavigationDirection::Arrive, "Destination ahead"},
 };
 
+static constexpr NavigationInstruction ROUTE_1_TO_3[] = {
+    {NavigationDirection::Left, "Turn left"},
+    {NavigationDirection::Straight, "Go straight"},
+    {NavigationDirection::Arrive, "Destination ahead"},
+};
+
+static constexpr NavigationInstruction ROUTE_3_TO_1[] = {
+    {NavigationDirection::Right, "Turn right"},
+    {NavigationDirection::Straight, "Go straight"},
+    {NavigationDirection::Arrive, "Destination ahead"},
+};
+
+static constexpr NavigationInstruction ROUTE_1_TO_4[] = {
+    {NavigationDirection::Right, "Turn right"},
+    {NavigationDirection::Straight, "Go straight"},
+    {NavigationDirection::Arrive, "Destination ahead"},
+};
+
+static constexpr NavigationInstruction ROUTE_4_TO_1[] = {
+    {NavigationDirection::Left, "Turn left"},
+    {NavigationDirection::Straight, "Go straight"},
+    {NavigationDirection::Arrive, "Destination ahead"},
+};
+
+static constexpr NavigationInstruction ROUTE_2_TO_3[] = {
+    {NavigationDirection::Right, "Turn right"},
+    {NavigationDirection::Straight, "Go straight"},
+    {NavigationDirection::Arrive, "Destination ahead"},
+};
+
+static constexpr NavigationInstruction ROUTE_3_TO_2[] = {
+    {NavigationDirection::Left, "Turn left"},
+    {NavigationDirection::Straight, "Go straight"},
+    {NavigationDirection::Arrive, "Destination ahead"},
+};
+
+static constexpr NavigationInstruction ROUTE_2_TO_4[] = {
+    {NavigationDirection::Straight, "Go straight"},
+    {NavigationDirection::Left, "Turn left"},
+    {NavigationDirection::Arrive, "Destination ahead"},
+};
+
+static constexpr NavigationInstruction ROUTE_4_TO_2[] = {
+    {NavigationDirection::Right, "Turn right"},
+    {NavigationDirection::Straight, "Go straight"},
+    {NavigationDirection::Arrive, "Destination ahead"},
+};
+
+static constexpr NavigationInstruction ROUTE_3_TO_4[] = {
+    {NavigationDirection::Straight, "Go straight"},
+    {NavigationDirection::Right, "Turn right"},
+    {NavigationDirection::Arrive, "Destination ahead"},
+};
+
+static constexpr NavigationInstruction ROUTE_4_TO_3[] = {
+    {NavigationDirection::Left, "Turn left"},
+    {NavigationDirection::Straight, "Go straight"},
+    {NavigationDirection::Arrive, "Destination ahead"},
+};
+
 static constexpr NavigationRoute NAVIGATION_ROUTES[] = {
     {1, 1, 2, 3, ROUTE_1_TO_2},
     {1, 2, 1, 3, ROUTE_2_TO_1},
+    {1, 1, 3, 3, ROUTE_1_TO_3},
+    {1, 3, 1, 3, ROUTE_3_TO_1},
+    {1, 1, 4, 3, ROUTE_1_TO_4},
+    {1, 4, 1, 3, ROUTE_4_TO_1},
+    {1, 2, 3, 3, ROUTE_2_TO_3},
+    {1, 3, 2, 3, ROUTE_3_TO_2},
+    {1, 2, 4, 3, ROUTE_2_TO_4},
+    {1, 4, 2, 3, ROUTE_4_TO_2},
+    {1, 3, 4, 3, ROUTE_3_TO_4},
+    {1, 4, 3, 3, ROUTE_4_TO_3},
 };

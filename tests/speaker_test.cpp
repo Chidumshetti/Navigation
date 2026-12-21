@@ -43,6 +43,8 @@ static constexpr ledc_channel_t CHANNEL = LEDC_CHANNEL_1;
 static constexpr uint32_t SONG_SAMPLE_RATE_HZ = 16000;
 static constexpr uint32_t PWM_CARRIER_HZ = 156250; // 80 MHz / 256 / 2 (ultrasonic, low ripple)
 static constexpr uint32_t GPTIMER_RES_HZ = 1600000; // 1.6 MHz -> alarm 100 = exact 16 kHz
+static constexpr int SPEAKER_PCM_GAIN_NUM = 20;
+static constexpr int SPEAKER_PCM_GAIN_DEN = 10;
 
 static constexpr size_t RING_SIZE = 4096; // 256 ms SRAM buffer at 16 kHz (power of 2)
 static constexpr size_t RING_MASK = RING_SIZE - 1;
@@ -93,7 +95,12 @@ static bool IRAM_ATTR on_audio_tick(gptimer_handle_t, const gptimer_alarm_event_
     const uint32_t rd = s_rd_idx;
     uint32_t duty = 128;
     if (rd != wr) {
-        duty = s_ring[rd & RING_MASK];
+        const int sample = s_ring[rd & RING_MASK];
+        int amplified = 128 + ((sample - 128) * SPEAKER_PCM_GAIN_NUM) /
+                               SPEAKER_PCM_GAIN_DEN;
+        if (amplified < 0) amplified = 0;
+        if (amplified > 255) amplified = 255;
+        duty = static_cast<uint32_t>(amplified);
         __atomic_store_n(&s_rd_idx, rd + 1, __ATOMIC_RELEASE);
     }
     ledc_ll_set_duty_int_part(&LEDC, MODE, CHANNEL, duty);
