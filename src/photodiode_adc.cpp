@@ -15,6 +15,7 @@ static adc_continuous_handle_t s_adc_handle = nullptr;
 static adc_unit_t s_adc_unit = ADC_UNIT_1;
 static adc_channel_t s_adc_chan = ADC_CHANNEL_3;
 static adc_cali_handle_t s_cali_handle = nullptr;
+static bool s_adc_running = false;
 
 static uint16_t s_raw_samples[CAPTURE_SAMPLES];
 static float s_fft_re[FFT_N];
@@ -27,13 +28,34 @@ static adc_continuous_data_t s_parsed_frame[ADC_FRAME_BYTES / SOC_ADC_DIGI_RESUL
 
 void photodiode_adc_stop()
 {
-    ESP_ERROR_CHECK(adc_continuous_stop(s_adc_handle));
+    if (!s_adc_running) {
+        return;
+    }
+    esp_err_t err = adc_continuous_stop(s_adc_handle);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "ADC stop failed: %s", esp_err_to_name(err));
+        return;
+    }
     ESP_ERROR_CHECK(adc_continuous_flush_pool(s_adc_handle));
+    s_adc_running = false;
 }
 
 void photodiode_adc_start()
 {
-    ESP_ERROR_CHECK(adc_continuous_start(s_adc_handle));
+    if (s_adc_running) {
+        return;
+    }
+    esp_err_t err = adc_continuous_start(s_adc_handle);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "ADC start failed: %s", esp_err_to_name(err));
+        return;
+    }
+    s_adc_running = true;
+}
+
+bool photodiode_adc_is_running()
+{
+    return s_adc_running;
 }
 
 void init_photodiode_adc()
@@ -60,6 +82,7 @@ void init_photodiode_adc()
     ESP_ERROR_CHECK(adc_continuous_config(s_adc_handle, &dig_cfg));
 
     ESP_ERROR_CHECK(adc_continuous_start(s_adc_handle));
+    s_adc_running = true;
 
     adc_cali_curve_fitting_config_t cali_cfg = {};
     cali_cfg.unit_id = s_adc_unit;
@@ -178,26 +201,41 @@ static void fft_inplace(float *re, float *im)
 bool measure_optical_frequency(OpticalResult &r)
 {
     r = OpticalResult{};
-    if (!capture_samples(CAPTURE_SAMPLES)) {
-        return false;
-    }
-
     int64_t raw_sum = 0;
-    for (size_t i = 0; i < FFT_N; ++i) raw_sum += s_raw_samples[i];
-    r.raw_avg = static_cast<int32_t>(raw_sum / static_cast<int64_t>(FFT_N));
-
     int32_t mn = INT32_MAX, mx = INT32_MIN;
-    const float mean = static_cast<float>(raw_sum) / static_cast<float>(FFT_N);
-    for (size_t i = 0; i < FFT_N; ++i) {
-        const int32_t v = s_raw_samples[i];
-        if (v < mn) mn = v;
-        if (v > mx) mx = v;
-        s_fft_re[i] = (static_cast<float>(v) - mean) * s_window[i];
-        s_fft_im[i] = 0.0f;
-    }
-    r.time_pp = mx - mn;
+    for (size_t k = 0; k < FFT_N / 2; ++k) s_power[k] = 0.0f;
 
-    fft_inplace(s_fft_re, s_fft_im);
+    for (int average = 0; average < FFT_AVERAGE_COUNT; ++average) {
+        if (!capture_samples(CAPTURE_SAMPLES)) {
+            return false;
+        }
+
+        int64_t block_sum = 0;
+        for (size_t i = 0; i < FFT_N; ++i) {
+            const int32_t v = s_raw_samples[i];
+            block_sum += v;
+            raw_sum += v;
+            if (v < mn) mn = v;
+            if (v > mx) mx = v;
+        }
+
+        const float mean = static_cast<float>(block_sum) / static_cast<float>(FFT_N);
+        for (size_t i = 0; i < FFT_N; ++i) {
+            s_fft_re[i] = (static_cast<float>(s_raw_samples[i]) - mean) * s_window[i];
+            s_fft_im[i] = 0.0f;
+        }
+
+        fft_inplace(s_fft_re, s_fft_im);
+
+        for (size_t k = 0; k < FFT_N / 2; ++k) {
+            s_power[k] += s_fft_re[k] * s_fft_re[k] + s_fft_im[k] * s_fft_im[k];
+        }
+    }
+
+    const int64_t total_samples =
+        static_cast<int64_t>(FFT_N) * static_cast<int64_t>(FFT_AVERAGE_COUNT);
+    r.raw_avg = static_cast<int32_t>(raw_sum / total_samples);
+    r.time_pp = mx - mn;
 
     const double bin_hz = static_cast<double>(ADC_SAMPLE_FREQ_HZ) /
                           static_cast<double>(FFT_N);
@@ -206,9 +244,6 @@ bool measure_optical_frequency(OpticalResult &r)
     if (kmax > FFT_N / 2 - 2) kmax = FFT_N / 2 - 2;
 
     size_t kpk = kmin;
-    for (size_t k = kmin - 1; k <= kmax + 1; ++k) {
-        s_power[k] = s_fft_re[k] * s_fft_re[k] + s_fft_im[k] * s_fft_im[k];
-    }
     for (size_t k = kmin; k <= kmax; ++k) {
         if (s_power[k] > s_power[kpk]) kpk = k;
     }
@@ -225,7 +260,9 @@ bool measure_optical_frequency(OpticalResult &r)
     const float denom = a - 2.0f * b + c;
     const float delta = (fabsf(denom) > 1e-12f) ? 0.5f * (a - c) / denom : 0.0f;
     r.peak_hz = (static_cast<double>(kpk) + delta) * bin_hz;
-    r.amp_pp_counts = 8.0f * b / static_cast<float>(FFT_N);
+    r.amp_pp_counts =
+        8.0f * sqrtf(s_power[kpk] / static_cast<float>(FFT_AVERAGE_COUNT)) /
+        static_cast<float>(FFT_N);
 
     return r.snr_db >= MIN_SNR_DB;
 }

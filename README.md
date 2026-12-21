@@ -174,9 +174,88 @@ The firmware sends PCM voice and navigation tones through the LEDC PWM periphera
 
 The carrier is 62.5 kHz, while the speaker code updates sample duty approximately every 125 microseconds for the 8 kHz room PCM arrays.
 
-An amplifier or suitable passive output network is required for normal loudspeaker use. Do not connect an 8 Ohm speaker directly to an ESP32 output pin: the GPIO cannot safely provide the required current.
+#### Speaker circuit using only a resistor and capacitor
+
+For a low-volume passive 8 Ohm speaker, GPIO 5 can be tested through a series resistor and DC-blocking capacitor:
+
+```text
+GPIO 5
+  |
+ [120 Ohm, 1/4 W]          +----------------+
+  +------------------------| + 100 uF      | Speaker
+                           | DC-blocking   | 8 Ohm
+                           | capacitor     |
+                           +-----+----------+
+                                 |
+                                GND
+```
+
+The equivalent connection is:
+
+```text
+ESP32-C3 GPIO 5 ---- 120 Ohm ---- (+) 100 uF (-) ---- (+) speaker (-) ---- GND
+```
+
+For the capacitor:
+
+- use a non-polarized capacitor when possible;
+- if using an electrolytic capacitor, connect its positive lead toward GPIO 5 through the resistor;
+- use a capacitor voltage rating of at least 10 V;
+- a value between 47 uF and 220 uF is suitable for initial testing.
+
+The 120 Ohm resistor limits GPIO current, and the capacitor prevents a DC component from being applied to the speaker coil. This is a direct passive test circuit, not a high-volume driver:
+
+- do not connect an 8 Ohm speaker directly between GPIO 5 and GND;
+- do not connect GPIO 5 to 3.3 V;
+- do not run the GPIO continuously at full duty for long periods;
+- if the speaker is weak or quiet, reduce the resistor value only for testing while monitoring the current and GPIO condition;
+- use an external transistor, MOSFET, or audio amplifier for a normal loudspeaker level.
+
+The speaker-only test firmware uses the same 120 Ohm series resistor and 100 uF capacitor idea. The PWM carrier in that test environment is 156.25 kHz.
+The speaker-test environment applies `2.0×` software gain at playback time. The gain constants are
+`SPEAKER_PCM_GAIN_NUM = 20` and `SPEAKER_PCM_GAIN_DEN = 10` in `tests/speaker_test.cpp`.
+
+#### Increasing the speaker volume
+
+The passive resistor/capacitor circuit is suitable only for a quiet test. For normal audible volume, use a small audio amplifier such as a PAM8403, PAM8302, LM386, or a DAC/I2S amplifier module.
+
+Do not remove the 120 Ohm resistor and connect an 8 Ohm speaker directly to GPIO 5. The ESP32-C3 GPIO can be damaged if the speaker draws too much current.
+
+One simple connection for a PAM8403 or PAM8302 class-D module is:
+
+```text
+ESP32-C3 GPIO 5 ---- 1 kOhm ----+---- PAM8403/PAM8302 input +
+                                 |
+                              10 nF ceramic
+                                 |
+                                GND
+
+PAM8403/PAM8302 input - ---- GND
+PAM8403/PAM8302 GND      ---- ESP32-C3 GND
+PAM8403/PAM8302 VCC      ---- 5 V
+PAM8403/PAM8302 speaker  ---- 4-8 Ohm speaker
+```
+
+Notes:
+
+- Share GND between the ESP32-C3 and amplifier.
+- The module can draw current from a 5 V supply, but its audio input must remain within its logic and voltage limits. Use GPIO 5 through the 1 kOhm resistor and do not connect GPIO 5 directly to 5 V.
+- Use a separate 5 V supply if the module is rated for 5 V and the USB 5 V supply does not have enough current for the speaker.
+- The 10 nF capacitor and 1 kOhm resistor form a passive low-pass/input filtering network, but output quality is limited for voice PCM.
+- Set the amplifier gain switch or potentiometer low initially, then increase it gradually.
+- For the clearest voice output, use an I2S DAC/amplifier module and update `speaker_output.cpp` to output I2S audio instead of PWM duty-cycle audio.
+
+Software volume is already effectively full-scale in the room PCM playback:
+
+- `SPEAKER_PCM_GAIN` in `include/project_config.h` applies centered software gain to room PCM;
+- the normalized MP3 room arrays use 1.0x gain and are clamped to the 0 to 255 PWM range;
+- PCM playback fades only the first and last 32 to 128 duty steps;
+- navigation tones use a 50% duty cycle on GPIO 5;
+- lowering or removing the series resistor alone is not a safe way to make the passive speaker much louder.
 
 ### Navigation button
+
+The normal circuit uses the ESP32-C3 internal pull-up and no external pull-up resistor:
 
 ```text
 GPIO 6 ----[button]---- GND
@@ -187,6 +266,22 @@ GPIO 6 is configured with `GPIO_PULLUP_ENABLE`. This means:
 - released: GPIO 6 reads high;
 - pressed: GPIO 6 reads low;
 - a normally-open push-button is suitable.
+
+To reduce electrical noise or accidental double detection, an optional 100 nF capacitor can be placed close to the button:
+
+```text
+3.3 V
+  |
+  +---------------- GPIO 6
+                    |
+                  [Button]
+                    |
+                   GND
+
+GPIO 6 ----[100 nF ceramic capacitor]---- GND
+```
+
+The internal pull-up is already enabled, so a 100 nF capacitor is optional and no 10 kOhm pull-up resistor is required. If GPIO 6 is noisy after the button is wired, add the capacitor across the GPIO and GND as shown. Keep the button lead and capacitor close to the ESP32-C3.
 
 For a button on a different pin, change `NAV_BUTTON_GPIO`.
 
@@ -342,8 +437,8 @@ The navigation button is configured as active-low.
 
 | Classification | Duration |
 |---|---:|
-| Short press | At least 50 ms and less than 800 ms |
-| Long press | At least 800 ms |
+| Short press | At least 50 ms and less than 2 seconds |
+| Long press | At least 2 seconds |
 
 Anything shorter than 50 ms is ignored.
 
@@ -358,11 +453,12 @@ The browse destination is initialized to the first room with `floor_id == CURREN
 | Action | Result |
 |---|---|
 | Short press | Announce the next room on the selected floor, wrapping to the first room |
-| First long press | Announce the current browse-room without locking |
+| First long press | Enter target selection and announce the first room |
 | Second long press | Lock that browse-room as the destination |
 | Long press with no rooms | Log a warning; no destination is locked |
 
-The browser's two-stage long-press behavior exists because `browse_started` tracks whether the selected room has already been announced before it is locked.
+The two-stage long-press behavior exists because `browse_started` tracks whether
+the selected room has already been announced before it is locked.
 
 ### Locked mode
 
@@ -384,11 +480,22 @@ Short press
   -> next room
   -> room PCM
 
-Long press
-  -> preview the room
+Hold 2 seconds
+  -> enter target selection
+  -> announce Room 1
 
-Long press again
-  -> destination is locked
+Short press
+  -> announce Room 2
+
+Short press
+  -> announce Room 3
+  -> continue through all rooms
+
+Hold 2 seconds again
+  -> lock the selected destination
+  -> announce the detected current room
+  -> announce the selected destination
+  -> play the configured direction route
 
 Short press while locked
   -> repeat current position and route
@@ -480,6 +587,16 @@ Each room points to an array in `room_audio.h`.
 - sample rate: 8000 Hz
 - sample center: 128
 - sample value range: 0 to 255
+
+The room audio arrays were generated from these source files:
+
+- `audio/room1.mp3`
+- `audio/room2.mp3`
+- `audio/room3.mp3`
+- `audio/Room4.mp3`
+
+Each MP3 was decoded as mono, resampled to 8000 Hz, normalized, and converted to
+unsigned 8-bit midpoint PCM.
 
 Playback:
 
@@ -606,7 +723,7 @@ Key values are in `include/project_config.h`:
 | Constant | Default | Purpose |
 |---|---:|---|
 | `NAV_BUTTON_SHORT_PRESS_US` | 50,000 us | Minimum short-press duration |
-| `NAV_BUTTON_LONG_PRESS_US` | 800,000 us | Minimum long-press duration |
+| `NAV_BUTTON_LONG_PRESS_US` | 2,000,000 us | Minimum long-press duration |
 | `ADC_SAMPLE_FREQ_HZ` | 50,000 Hz | ADC sample rate |
 | `FFT_N` | 4096 | FFT size |
 | `REQUIRED_CONFIRMATIONS` | 2 | Consecutive room detections |
@@ -764,7 +881,7 @@ The navigation text only appears in logs; it does not imply that text-to-speech 
 
 ## Test environments
 
-`platformio.ini` contains three environments:
+`platformio.ini` contains four environments:
 
 ### Normal firmware
 
@@ -818,6 +935,34 @@ pio run -e sense-sweep -t upload
 
 This environment is intended for photodiode sensitivity measurements.
 
+### Button test
+
+```text
+button-test
+```
+
+Build flag:
+
+```text
+DBUTTON_TEST
+```
+
+Wiring:
+
+```text
+ESP32-C3 GPIO 6 ---- normally-open push button ---- GND
+```
+
+Build, flash, and monitor:
+
+```powershell
+pio run -e button-test -t upload -t monitor
+```
+
+Or use `button_test.bat`. The test shows the GPIO state and reports each press as short,
+long, or too short. The configured thresholds are 50 ms for a short press and 2 seconds
+for a long press.
+
 ---
 
 ## Limitations and safety
@@ -867,6 +1012,31 @@ The beacon can be affected by:
 - obstruction of the photodiode;
 - incorrect target frequency.
 
+### Approximate transmitter distance
+
+After confirming a room beacon, the firmware estimates coarse transmitter distance from
+`r.raw_avg`. This is an approximate signal-strength measurement, not a calibrated
+ranging sensor. Distance may change with LED brightness, viewing angle, cover, sunlight,
+and photodiode orientation.
+
+| Approximate distance | Raw ADC threshold | Speaker indication |
+|---|---:|---|
+| Very near | `>= 180` | 1.5 kHz, 4 pulses |
+| Near | `>= 140` | 1.2 kHz, 3 pulses |
+| Medium | `>= 100` | 900 Hz, 2 pulses |
+| Far | `< 100` | 700 Hz, 1 pulse |
+
+The initial approximate labels are:
+
+- Very near: less than 25 cm
+- Near: 25-50 cm
+- Medium: 50-100 cm
+- Far: more than 100 cm
+
+For actual room calibration, move the transmitter to each of these distances and record
+the stable `Light: raw` values. Update `DISTANCE_VERY_NEAR_RAW`,
+`DISTANCE_NEAR_RAW`, and `DISTANCE_MEDIUM_RAW` in `include/project_config.h`.
+
 ### ADC and speaker interaction
 
 Speaker playback calls `photodiode_adc_stop()` and `photodiode_adc_start()`. The ADC pool is flushed on stop. This avoids speaker periods corrupting the active capture, but it interrupts detection while audio plays.
@@ -884,7 +1054,7 @@ Record dedicated audio prompts and add confirmation tones before relying on this
 These details describe the firmware as implemented and should be preserved unless intentionally changed.
 
 1. `find_room_by_id()` exists in `main.cpp` but is not used by the navigation route lookup.
-2. The first Browse long press only previews the room. The next Browse long press locks it.
+2. The first 2-second Browse long press enters target selection and previews the first room. The next 2-second long press locks the selected room.
 3. Short press in Browse mode advances and immediately plays PCM.
 4. Short press in Locked mode calls `announce_navigation()`.
 5. Locked navigation starts with the current room PCM.
